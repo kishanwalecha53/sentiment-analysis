@@ -16,9 +16,10 @@ def chunk_list(lst, chunk_size):
 
 
 class ReviewSentimentAnalyzer:
+    # Tomosu AI Recommendation: Added an explicit OpenAI timeout so upstream stalls fail fast instead of blocking the batch pipeline
     def __init__(self, openai_api_key: str):
         """Initialize the analyzer with OpenAI API key"""
-        self.client = openai.OpenAI(api_key=openai_api_key)
+        self.client = openai.OpenAI(api_key=openai_api_key, timeout=30.0)
         
         # Define sentiment analysis dimensions
         self.analysis_dimensions = [
@@ -148,9 +149,15 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
         for attempt in range(retry_count + 1):
             try:
                 # Add exponential backoff for retries
+                # Tomosu AI Recommendation: Added jittered exponential backoff and structured retry logging to reduce retry storms
                 if attempt > 0:
-                    wait_time = (2 ** attempt) + 1
-                    print(f"  Retrying in {wait_time} seconds... (attempt {attempt + 1})")
+                    wait_time = min((2 ** attempt) + __import__('random').uniform(0.0, 1.0), 30.0)
+                    print(json.dumps({
+                        "message": "[tomo-id-067] Retrying OpenAI review analysis after transient failure",
+                        "operation": "analyze_single_review",
+                        "attempt": attempt + 1,
+                        "retryDelaySeconds": round(wait_time, 3)
+                    }))
                     time.sleep(wait_time)
                 
                 response = self.client.chat.completions.create(
@@ -196,7 +203,8 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
                     "date": review.get('date', ''),
                     "images": review.get('images', []),  # Include images if available
                     "analysis": analysis_result,
-                    "processed_at": datetime.now().isoformat()
+                    # Tomosu AI Recommendation: Switched processing timestamp to UTC to avoid timezone-dependent report drift
+                    "processed_at": datetime.utcnow().isoformat() + "Z"
                 }
                 
                 return result
@@ -250,7 +258,8 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
                 "dimensions": [],
                 "key_themes": [],
                 "severity": 0,
-                "summary": f"Fallback analysis based on rating only. Error: {error_msg}"
+                # Tomosu AI Recommendation: Removed raw provider error text from fallback summaries to reduce healthcare report leakage risk
+                "summary": "Fallback analysis based on rating only. Action: review operational logs for the detailed analyzer failure."
             },
             "processed_at": datetime.now().isoformat(),
             "error": error_msg
@@ -626,10 +635,18 @@ def load_reviews_from_file(file_path: str) -> List[Dict[str, Any]]:
             data = json.load(f)
         
         # Handle the new JSON structure
+        # Tomosu AI Recommendation: Validated external review payload shape before business logic consumes it
         if isinstance(data, dict) and 'reviews' in data:
             # New format: {"metadata": {...}, "reviews": [...]}
             reviews = data['reviews']
-            print(f"Loaded {len(reviews)} reviews from new format")
+            if not isinstance(reviews, list) or not all(isinstance(review, dict) for review in reviews):
+                raise ValueError("Invalid reviews payload: expected 'reviews' to be a list of objects")
+            print(json.dumps({
+                "message": "[tomo-id-068] Loaded reviews from input JSON",
+                "operation": "load_reviews_from_file",
+                "reviewCount": len(reviews),
+                "inputFormat": "metadata_reviews"
+            }))
             return reviews
         elif isinstance(data, list):
             # Old format: direct list of reviews

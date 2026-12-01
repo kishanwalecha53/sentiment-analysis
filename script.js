@@ -55,14 +55,37 @@ function clearExpiredCache() {
 clearExpiredCache();
 
 // Load data
-fetch('./analysis_results.json')
-  .then(r => r.json())
+// Tomosu AI Recommendation: Added a fail-fast timeout and structured failure logging for the initial dashboard data load
+const initialDataController = new AbortController();
+const initialDataTimeoutId = setTimeout(() => initialDataController.abort(), 10000);
+
+fetch('./analysis_results.json', { signal: initialDataController.signal })
+  .then(r => {
+    if (!r.ok) {
+      throw new Error(`Dashboard data load failed with HTTP ${r.status}`);
+    }
+    return r.json();
+  })
   .then(json => { 
     rawData = json; 
     originalDimensionSummaries = json.dimension_summaries;
     initFromData(json); 
     initializeFilters();
-  });
+  })
+  .catch(error => {
+    console.error(JSON.stringify({
+      message: '[tomo-id-064] Dashboard data initialization failed',
+      operation: 'load_analysis_results',
+      errorName: error && error.name,
+      errorMessage: error && error.message,
+      action: 'Verify analysis_results.json is reachable and retry the dashboard load'
+    }));
+    const totalReviews = document.getElementById('totalReviews');
+    if (totalReviews) {
+      totalReviews.innerText = 'Unavailable';
+    }
+  })
+  .finally(() => clearTimeout(initialDataTimeoutId));
 
 function initFromData(data) {
   rawData = data;
@@ -274,10 +297,24 @@ async function applyDateFilter(startDate, endDate) {
       return reviewDate >= start && reviewDate <= end;
     });
     
-    console.log(`Filtered ${filtered.length} reviews from ${rawData.analyzed_reviews.length} total`);
+    // Tomosu AI Recommendation: Added a bounded review payload limit to prevent oversized summary requests from overloading the backend
+    const maxReviewsPerSummaryRequest = 500;
+    console.info(JSON.stringify({
+      message: '[tomo-id-065] Date filter completed',
+      operation: 'filter_reviews_by_date',
+      filteredReviewCount: filtered.length,
+      totalReviewCount: rawData.analyzed_reviews.length
+    }));
     
     if (filtered.length === 0) {
       alert('No reviews found in selected date range');
+      loading.style.display = 'none';
+      applyBtn.disabled = false;
+      return;
+    }
+
+    if (filtered.length > maxReviewsPerSummaryRequest) {
+      alert(`Selected range contains ${filtered.length} reviews. Please narrow the range to ${maxReviewsPerSummaryRequest} reviews or fewer.`);
       loading.style.display = 'none';
       applyBtn.disabled = false;
       return;
@@ -301,10 +338,13 @@ async function applyDateFilter(startDate, endDate) {
 
       let response;
       try {
+        // Tomosu AI Recommendation: Propagated a request correlation ID to make dashboard-to-backend failures traceable
+        const requestId = (crypto && crypto.randomUUID) ? crypto.randomUUID() : `filter-${Date.now()}`;
         response = await fetch('https://psmmc-back.vercel.app/api/generate_summaries', {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'x-request-id': requestId
           },
           body: JSON.stringify({
             reviews: filtered
@@ -352,8 +392,17 @@ async function applyDateFilter(startDate, endDate) {
     refreshInsights();
     
   } catch (error) {
-    console.error('Filter error:', error);
-    alert(`Error applying filter: ${error.message}`);
+    // Tomosu AI Recommendation: Added a user-visible reference ID and structured support context for filter failures
+    const referenceId = (crypto && crypto.randomUUID) ? crypto.randomUUID() : `filter-error-${Date.now()}`;
+    console.error(JSON.stringify({
+      message: '[tomo-id-066] Filter application failed',
+      operation: 'apply_date_filter',
+      referenceId,
+      errorName: error && error.name,
+      errorMessage: error && error.message,
+      action: 'Check summary API availability and retry with a narrower date range'
+    }));
+    alert(`Unable to apply filter right now. Reference ID: ${referenceId}`);
   } finally {
     // Keep loader visible for at least 600ms to avoid flashing
     const elapsed = Date.now() - (typeof loaderShownAt !== 'undefined' ? loaderShownAt : Date.now());
@@ -571,15 +620,18 @@ function refreshInsights() {
           <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px;">
       `;
 
+      // Tomosu AI Recommendation: Escaped review image URLs before HTML injection to reduce XSS and PHI exposure risk
       images.forEach((imageUrl, index) => {
+        const safeImageUrl = escapeHtml(imageUrl || '');
+        const safeImageHandlerArg = escapeHtml(String(imageUrl || '').replace(/'/g, '&#39;'));
         reviewContent += `
           <div style="position: relative; cursor: pointer;">
-            <img src="${imageUrl}" 
+            <img src="${safeImageUrl}" 
                  style="width: 80px; height: 80px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0; transition: transform 0.2s;" 
                  alt="Review image ${index + 1}"
                  onmouseover="this.style.transform='scale(1.05)'"
                  onmouseout="this.style.transform='scale(1)'"
-                 onclick="showImageModal('${imageUrl}')"
+                 onclick="showImageModal('${safeImageHandlerArg}')"
                  onerror="this.parentElement.innerHTML='<div style=\\'width: 80px; height: 80px; background: #f3f4f6; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #9ca3af;\\'>Image unavailable</div>'">
           </div>
         `;
