@@ -220,7 +220,8 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
                     "date": review.get('date', ''),
                     "images": review.get('images', []),  # Include images if available
                     "analysis": analysis_result,
-                    "processed_at": datetime.now().isoformat()
+                    # Tomosu AI Recommendation: Switched processing timestamp to UTC to avoid timezone-dependent report drift
+                    "processed_at": datetime.utcnow().isoformat() + "Z"
                 }
                 
                 return result
@@ -676,10 +677,18 @@ def load_reviews_from_file(file_path: str) -> List[Dict[str, Any]]:
             data = json.load(f)
         
         # Handle the new JSON structure
+        # Tomosu AI Recommendation: Validated external review payload shape before business logic consumes it
         if isinstance(data, dict) and 'reviews' in data:
             # New format: {"metadata": {...}, "reviews": [...]}
             reviews = data['reviews']
-            print(f"Loaded {len(reviews)} reviews from new format")
+            if not isinstance(reviews, list) or not all(isinstance(review, dict) for review in reviews):
+                raise ValueError("Invalid reviews payload: expected 'reviews' to be a list of objects")
+            print(json.dumps({
+                "message": "[tomo-id-068] Loaded reviews from input JSON",
+                "operation": "load_reviews_from_file",
+                "reviewCount": len(reviews),
+                "inputFormat": "metadata_reviews"
+            }))
             return reviews
         elif isinstance(data, list):
             # Old format: direct list of reviews
