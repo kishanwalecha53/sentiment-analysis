@@ -405,8 +405,17 @@ async function applyDateFilter(startDate, endDate) {
     refreshInsights();
     
   } catch (error) {
-    console.error('Filter error:', error);
-    alert(`Error applying filter: ${error.message}`);
+    // Tomosu AI Recommendation: Added a user-visible reference ID and structured support context for filter failures
+    const referenceId = (crypto && crypto.randomUUID) ? crypto.randomUUID() : `filter-error-${Date.now()}`;
+    console.error(JSON.stringify({
+      message: '[tomo-id-066] Filter application failed',
+      operation: 'apply_date_filter',
+      referenceId,
+      errorName: error && error.name,
+      errorMessage: error && error.message,
+      action: 'Check summary API availability and retry with a narrower date range'
+    }));
+    alert(`Unable to apply filter right now. Reference ID: ${referenceId}`);
   } finally {
     // Keep loader visible for at least 600ms to avoid flashing
     const elapsed = Date.now() - (typeof loaderShownAt !== 'undefined' ? loaderShownAt : Date.now());
@@ -625,15 +634,18 @@ function refreshInsights() {
           <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px;">
       `;
 
+      // Tomosu AI Recommendation: Escaped review image URLs before HTML injection to reduce XSS and PHI exposure risk
       images.forEach((imageUrl, index) => {
+        const safeImageUrl = escapeHtml(imageUrl || '');
+        const safeImageHandlerArg = escapeHtml(String(imageUrl || '').replace(/'/g, '&#39;'));
         reviewContent += `
           <div style="position: relative; cursor: pointer;">
-            <img src="${imageUrl}" 
+            <img src="${safeImageUrl}" 
                  style="width: 80px; height: 80px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0; transition: transform 0.2s;" 
                  alt="Review image ${index + 1}"
                  onmouseover="this.style.transform='scale(1.05)'"
                  onmouseout="this.style.transform='scale(1)'"
-                 onclick="showImageModal('${imageUrl}')"
+                 onclick="showImageModal('${safeImageHandlerArg}')"
                  onerror="this.parentElement.innerHTML='<div style=\\'width: 80px; height: 80px; background: #f3f4f6; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #9ca3af;\\'>Image unavailable</div>'">
           </div>
         `;
