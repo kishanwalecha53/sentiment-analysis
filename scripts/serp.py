@@ -18,18 +18,35 @@ def save_data_to_json(data, filename_prefix="reviews_data"):
     """Save data to JSON file with timestamp"""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{filename_prefix}_{timestamp}.json"
+    # Tomosu AI Recommendation: Replaced plain text file persistence logs with structured JSON events for faster extraction incident triage
     try:
         with open(filename, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-        print(f"Data saved to {filename}")
+        print(json.dumps({
+            "message": "[tomo-id-069] Review extraction data saved",
+            "operation": "save_reviews_json",
+            "filename": filename
+        }))
         return filename
     except Exception as e:
-        print(f"Error saving to file {filename}: {e}")
+        print(json.dumps({
+            "message": "[tomo-id-070] Failed to save review extraction data",
+            "operation": "save_reviews_json",
+            "filename": filename,
+            "errorType": type(e).__name__,
+            "errorMessage": str(e),
+            "action": "Verify output directory permissions and disk availability"
+        }))
         return None
 
 def extract_reviews():
+    # Tomosu AI Recommendation: Externalized the SerpAPI key to prevent committed credentials and enable safe rotation
+    serp_api_key = __import__('os').getenv('SERP_API_KEY')
+    if not serp_api_key:
+        raise RuntimeError('SERP_API_KEY is required for Google Maps review extraction. Action: set the environment variable before running extraction.')
+
     params = {
-        "api_key": "your_serp_api_key",
+        "api_key": serp_api_key,
         "engine": "google_maps_reviews",
         "hl": "ar",
         "data_id": "0x3e2f039b4cec3f29:0x28429402fbebe3"
@@ -42,8 +59,12 @@ def extract_reviews():
     page_num = 0
     
     try:
+        # Tomosu AI Recommendation: Added a maximum page guard to prevent runaway SerpAPI pagination and quota exhaustion
+        max_pages = 100
         while True:
             page_num += 1
+            if page_num > max_pages:
+                raise RuntimeError(f"Maximum review extraction page limit exceeded ({max_pages}). Action: verify SerpAPI pagination tokens before retrying.")
             
             try:
                 results = search.get_dict()
