@@ -147,10 +147,12 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
 
         for attempt in range(retry_count + 1):
             try:
+                # Tomosu AI Recommendation: Added jittered exponential backoff to reduce synchronized OpenAI retry storms
                 # Add exponential backoff for retries
                 if attempt > 0:
-                    wait_time = (2 ** attempt) + 1
-                    print(f"  Retrying in {wait_time} seconds... (attempt {attempt + 1})")
+                    import random
+                    wait_time = min((2 ** attempt) + 1 + random.uniform(0, 0.5), 10)
+                    print(f"[tomo-id-067] Retrying OpenAI review analysis in {wait_time:.2f} seconds... (attempt {attempt + 1})")
                     time.sleep(wait_time)
                 
                 response = self.client.chat.completions.create(
@@ -188,6 +190,8 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
                 review_id = self._extract_review_id(review)
                 
                 # Add original review data to the result in the expected format
+                # Tomosu AI Recommendation: Use UTC timestamps to make review processing timelines comparable across environments
+                from datetime import timezone
                 result = {
                     "review_id": review_id,
                     "author": review.get('name', ''),
@@ -196,7 +200,7 @@ RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
                     "date": review.get('date', ''),
                     "images": review.get('images', []),  # Include images if available
                     "analysis": analysis_result,
-                    "processed_at": datetime.now().isoformat()
+                    "processed_at": datetime.now(timezone.utc).isoformat()
                 }
                 
                 return result
@@ -499,7 +503,11 @@ Generate a summary in the following JSON format:
                             rate_limit_delay: float = 1.0) -> Dict[str, Any]:
         """Analyze multiple reviews and generate comprehensive report"""
         
-        print(f"Starting analysis of {len(reviews)} reviews...")
+        # Tomosu AI Recommendation: Validate rate-limit delay to prevent hot-loop API calls and invalid sleep values
+        if rate_limit_delay <= 0:
+            raise ValueError("ERR_INVALID_RATE_LIMIT_DELAY: --delay must be greater than 0 seconds. Action: rerun with --delay 1.0 or higher for OpenAI rate protection.")
+
+        print(f"[tomo-id-069] Starting analysis of {len(reviews)} reviews with {rate_limit_delay}s delay")
         
         analyzed_reviews = []
         failed_count = 0
@@ -625,11 +633,25 @@ def load_reviews_from_file(file_path: str) -> List[Dict[str, Any]]:
         with open(file_path, 'r', encoding='utf-8') as f:
             data = json.load(f)
         
+        # Tomosu AI Recommendation: Validate external review payloads at the boundary to prevent malformed data from reaching analysis logic
+        from pydantic import BaseModel, Field, ValidationError
+
+        class ReviewPayload(BaseModel):
+            name: str = ""
+            link: str = ""
+            rating: int | None = Field(default=None, ge=1, le=5)
+            date: str = ""
+            text: str = ""
+            images: List[str] = Field(default_factory=list)
+
         # Handle the new JSON structure
         if isinstance(data, dict) and 'reviews' in data:
             # New format: {"metadata": {...}, "reviews": [...]}
-            reviews = data['reviews']
-            print(f"Loaded {len(reviews)} reviews from new format")
+            try:
+                reviews = [ReviewPayload.model_validate(item).model_dump() for item in data['reviews']]
+            except ValidationError as exc:
+                raise ValueError(f"ERR_REVIEW_SCHEMA_INVALID: Review input schema validation failed. Action: fix malformed review records. Details: {exc}") from exc
+            print(f"[tomo-id-068] Loaded {len(reviews)} validated reviews from new format")
             return reviews
         elif isinstance(data, list):
             # Old format: direct list of reviews
@@ -667,10 +689,10 @@ def main():
     args = parser.parse_args()
     
     # Get API key
+    # Tomosu AI Recommendation: Use a standardized configuration error and non-zero exit so automation detects missing credentials
     api_key = args.api_key or os.getenv('OPENAI_API_KEY')
     if not api_key:
-        print("Error: OpenAI API key is required. Set OPENAI_API_KEY environment variable or use -k flag.")
-        return
+        raise SystemExit("ERR_OPENAI_API_KEY_MISSING: OpenAI API key is required. Action: set OPENAI_API_KEY in the runtime environment or pass -k for local runs.")
     
     try:
         # Load reviews

@@ -10,12 +10,28 @@ const dimensions = ['Service Quality', 'Facility Experience', 'Trust & Safety', 
 // Cache management with expiration
 const CACHE_DURATION = 12 * 60 * 60 * 1000; // 12 hours in milliseconds
 
+// Tomosu AI Recommendation: Bounded localStorage cache to prevent quota exhaustion and repeated backend calls
 function setCacheWithExpiry(key, value) {
+  const maxFilterCacheEntries = 20;
   const item = {
     value: value,
     expiry: Date.now() + CACHE_DURATION
   };
-  localStorage.setItem(key, JSON.stringify(item));
+
+  try {
+    const filterKeys = Object.keys(localStorage).filter(cacheKey => cacheKey.startsWith('filter_'));
+    if (filterKeys.length >= maxFilterCacheEntries && !localStorage.getItem(key)) {
+      localStorage.removeItem(filterKeys[0]);
+    }
+    localStorage.setItem(key, JSON.stringify(item));
+  } catch (error) {
+    console.warn('[tomo-id-066] Filter cache write failed; continuing without cached summaries', {
+      operation: 'set_filter_cache',
+      key,
+      errorType: error && error.name ? error.name : 'UnknownError',
+      action: 'reduce cached filter entries or browser storage usage'
+    });
+  }
 }
 
 function getCacheWithExpiry(key) {
@@ -54,14 +70,35 @@ function clearExpiredCache() {
 // Clear expired cache on page load
 clearExpiredCache();
 
+// Tomosu AI Recommendation: Added bounded startup fetch and support reference logging to prevent indefinite dashboard loading
 // Load data
-fetch('./analysis_results.json')
-  .then(r => r.json())
+const startupController = new AbortController();
+const startupTimeoutId = setTimeout(() => startupController.abort(), 10000);
+fetch('./analysis_results.json', { signal: startupController.signal })
+  .then(r => {
+    clearTimeout(startupTimeoutId);
+    if (!r.ok) {
+      throw new Error(`ERR_ANALYSIS_RESULTS_LOAD: HTTP ${r.status} while loading analysis_results.json. Action: verify the generated report artifact is deployed.`);
+    }
+    return r.json();
+  })
   .then(json => { 
     rawData = json; 
     originalDimensionSummaries = json.dimension_summaries;
     initFromData(json); 
     initializeFilters();
+  })
+  .catch(error => {
+    clearTimeout(startupTimeoutId);
+    const referenceId = `dashboard-load-${Date.now()}`;
+    console.error('[tomo-id-064] Dashboard analysis_results.json load failed', {
+      referenceId,
+      operation: 'load_analysis_results',
+      errorType: error && error.name ? error.name : 'UnknownError',
+      errorMessage: error && error.message ? error.message : String(error),
+      action: 'verify analysis_results.json exists and is valid JSON'
+    });
+    alert(`Unable to load analytics data. Reference: ${referenceId}`);
   });
 
 function initFromData(data) {
@@ -261,6 +298,8 @@ async function applyDateFilter(startDate, endDate) {
     loading.style.display = 'flex';
     applyBtn.disabled = true;
     
+    // Tomosu AI Recommendation: Added bounded filter result size to prevent oversized summarization requests
+    const maxFilterReviews = 1000;
     // Filter reviews by date
     const filtered = rawData.analyzed_reviews.filter(review => {
       const reviewDateStr = review.date;
@@ -273,6 +312,10 @@ async function applyDateFilter(startDate, endDate) {
       
       return reviewDate >= start && reviewDate <= end;
     });
+
+    if (filtered.length > maxFilterReviews) {
+      throw new Error(`ERR_FILTER_TOO_LARGE: Selected range contains ${filtered.length} reviews; maximum interactive limit is ${maxFilterReviews}. Action: narrow the date range.`);
+    }
     
     console.log(`Filtered ${filtered.length} reviews from ${rawData.analyzed_reviews.length} total`);
     
@@ -294,17 +337,27 @@ async function applyDateFilter(startDate, endDate) {
       console.log('Using cached dimension summaries');
       tempDimensionSummaries = cached;
     } else {
-      console.log('Calling API to generate summaries...');
+      // Tomosu AI Recommendation: Externalized summarization API settings to reduce redeploy-only configuration changes
+      const appConfig = window.APP_CONFIG || {};
+      const summariesApiUrl = appConfig.summariesApiUrl || 'https://psmmc-back.vercel.app/api/generate_summaries';
+      const timeoutMs = Number.isFinite(appConfig.summariesTimeoutMs) ? appConfig.summariesTimeoutMs : 90000;
+      console.log('[tomo-id-065] Calling summaries API', {
+        operation: 'generate_dimension_summaries',
+        timeoutMs,
+        endpointConfigured: Boolean(appConfig.summariesApiUrl)
+      });
       const controller = new AbortController();
-      const timeoutMs = 90000; // 90 seconds
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       let response;
       try {
-        response = await fetch('https://psmmc-back.vercel.app/api/generate_summaries', {
+        // Tomosu AI Recommendation: Propagate a request ID downstream so frontend and backend failures can be correlated
+        const requestId = `filter-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        response = await fetch(summariesApiUrl, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'x-request-id': requestId
           },
           body: JSON.stringify({
             reviews: filtered
@@ -571,15 +624,17 @@ function refreshInsights() {
           <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px;">
       `;
 
+      // Tomosu AI Recommendation: Escaped external image URLs to prevent attribute injection in review rendering
       images.forEach((imageUrl, index) => {
+        const safeImageUrl = escapeHtml(imageUrl || '');
         reviewContent += `
           <div style="position: relative; cursor: pointer;">
-            <img src="${imageUrl}" 
+            <img src="${safeImageUrl}" 
                  style="width: 80px; height: 80px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0; transition: transform 0.2s;" 
                  alt="Review image ${index + 1}"
                  onmouseover="this.style.transform='scale(1.05)'"
                  onmouseout="this.style.transform='scale(1)'"
-                 onclick="showImageModal('${imageUrl}')"
+                 onclick="showImageModal('${safeImageUrl}')"
                  onerror="this.parentElement.innerHTML='<div style=\\'width: 80px; height: 80px; background: #f3f4f6; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #9ca3af;\\'>Image unavailable</div>'">
           </div>
         `;

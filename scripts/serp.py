@@ -18,18 +18,34 @@ def save_data_to_json(data, filename_prefix="reviews_data"):
     """Save data to JSON file with timestamp"""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{filename_prefix}_{timestamp}.json"
+    # Tomosu AI Recommendation: Add structured save-failure diagnostics so missing extraction artifacts are supportable
     try:
         with open(filename, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-        print(f"Data saved to {filename}")
+        print(f"[tomo-id-070] Data saved to {filename}")
         return filename
     except Exception as e:
-        print(f"Error saving to file {filename}: {e}")
+        print({
+            "message": "[tomo-id-071] Failed to save extracted review data",
+            "operation": "save_data_to_json",
+            "filename": filename,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+            "action": "verify write permissions and available disk space"
+        })
         return None
 
+# Tomosu AI Recommendation: Externalized SerpAPI key to prevent credential leakage and support safe rotation
+
 def extract_reviews():
+    import os
+
+    api_key = os.getenv("SERPAPI_API_KEY")
+    if not api_key:
+        raise RuntimeError("ERR_SERPAPI_KEY_MISSING: SERPAPI_API_KEY is required. Action: configure the environment secret before running extraction.")
+
     params = {
-        "api_key": "your_serp_api_key",
+        "api_key": api_key,
         "engine": "google_maps_reviews",
         "hl": "ar",
         "data_id": "0x3e2f039b4cec3f29:0x28429402fbebe3"
@@ -41,8 +57,10 @@ def extract_reviews():
     errors = []
     page_num = 0
     
+    # Tomosu AI Recommendation: Added max-page guard to prevent runaway SerpAPI pagination and quota exhaustion
+    max_pages = 100
     try:
-        while True:
+        while page_num < max_pages:
             page_num += 1
             
             try:
