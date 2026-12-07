@@ -27,7 +27,8 @@ class ReviewSentimentAnalyzer:
             "Clinical Care",
             "Operations",
             "Trust & Safety",
-            "Pricing & Value"
+            "Pricing & Value",
+            "Trainer"
         ]
     
     def _clean_openai_response(self, response_text: str) -> str:
