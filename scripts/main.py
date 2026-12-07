@@ -26,7 +26,8 @@ class ReviewSentimentAnalyzer:
             "Facility Experience", 
             "Clinical Care",
             "Operations",
-            "Trust & Safety"
+            "Trust & Safety",
+            "Pricing & Value"
         ]
     
     def _clean_openai_response(self, response_text: str) -> str:
@@ -117,6 +118,7 @@ Analyze this review using both the review text and rating to provide comprehensi
    - **Clinical Care**: Treatment quality, medical outcomes
    - **Operations**: Scheduling, billing, administrative processes
    - **Trust & Safety**: Safety protocols, privacy, reliability
+   - **Pricing & Value**: Cost, fees, insurance coverage, value for money
 
 RESPOND WITH ONLY VALID JSON IN THIS EXACT FORMAT:
 {{
