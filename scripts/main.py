@@ -29,7 +29,8 @@ class ReviewSentimentAnalyzer:
             "Trust & Safety",
             "Pricing & Value",
             "Trainer",
-            "Equipments"
+            "Equipments",
+            "Ambiance"
         ]
     
     def _clean_openai_response(self, response_text: str) -> str:
